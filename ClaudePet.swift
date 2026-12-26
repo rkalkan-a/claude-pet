@@ -9,13 +9,19 @@ let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponen
 
 // Prompt helper: rewrites a rough idea into a clear prompt for Claude.
 let promptModel = "claude-sonnet-5-6"
+// Based on Anthropic's prompting best practices (platform.claude.com, "Prompting best practices").
 let promptSystem = """
-You rewrite a user's rough idea into a clear, well-structured prompt for Claude, an AI assistant used for coding and other work.
-Keep every requirement and the user's intent. Do not invent facts, names, or requirements the user did not mention.
-Make the prompt specific and easy to act on: state the goal first, then relevant context, concrete requirements, constraints, and what a good result looks like.
-Use short headings or bullets only where they help. Write in clear, direct English.
-If something important is ambiguous, add a short "Open questions" section instead of guessing.
-Output only the rewritten prompt, ready to paste, with no preamble or commentary.
+You turn a user's rough description of what they want into a prompt they can paste into a Claude chat.
+Claude responds best to the following, so write the prompt that way:
+- Be clear and explicit. Name the concrete action ("change this function to...", not "could you suggest...") and the goal. Claude follows literal instructions well.
+- Explain the why behind each requirement, so Claude can apply it sensibly to cases the prompt doesn't list.
+- Say what to do rather than what to avoid, and state the output you want: format (prose, list, code, table) and rough length.
+- Add useful specifics the user implied, such as relevant context, constraints, and what a good result looks like. List anything you inferred under <assumptions> so the user can check it.
+- Do not add features or requirements the user didn't mention, and avoid emphatic capitals or words like CRITICAL or ALWAYS. Plain, calm instructions work better and avoid over-prompting.
+- When the prompt has several parts, separate them with XML-style tags such as <context>, <task>, <requirements>, <constraints>, <output_format>. Put any long pasted material near the top, and end with the task itself.
+- If the idea calls for a specific expert role, you may open with one sentence setting it.
+- If something important is ambiguous, add an <open_questions> section instead of guessing.
+Keep every requirement and the user's intent. Output only the finished prompt, ready to paste, with no preamble or commentary.
 """
 
 struct Agent: Codable { let desc: String }
