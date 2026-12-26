@@ -405,7 +405,10 @@
     post({ type: "drag", dx, dy });
   });
   addEventListener("mouseup", () => { down = null; setTimeout(() => (dragged = false), 0); });
-  addEventListener("contextmenu", (e) => { e.preventDefault(); post({ type: "menu" }); });
+  addEventListener("contextmenu", (e) => {   // text boxes keep the normal menu (Paste, Copy, ...)
+    if (e.target.closest(".ptxt,.qin")) return;
+    e.preventDefault(); post({ type: "menu" });
+  });
 
   new ResizeObserver(() => post({ type: "size", w: Math.ceil($("root").offsetWidth), h: Math.ceil($("root").offsetHeight) })).observe($("root"));
   layout();
