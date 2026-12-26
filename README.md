@@ -34,6 +34,7 @@ When you run several Claude Code sessions at once, you end up switching windows 
 
 | Do this | To |
 |---|---|
+| Click the ✎ next to the folded line | Open the prompt helper (see below) |
 | Click the folded line | Open the list of all agents |
 | Click an agent | Jump to that session in the Claude desktop app |
 | Click a prompt option, or press `1`–`4` / `↑↓` + `Return` | Answer a permission prompt (`Esc` = No) |
@@ -42,6 +43,19 @@ When you run several Claude Code sessions at once, you end up switching windows 
 | Right-click | Show all sessions, mute sounds and notifications, quit |
 
 It opens by itself only for approvals, questions, finished work (for 3 minutes) and stuck agents. The rest of the time it stays one line. Sessions disappear after 2 hours with no activity.
+
+## Prompt helper
+
+Click ✎ to open a second page. Type a rough idea (what you want the result to look like), press **Improve** (or ⌘Return), and Claude Pet rewrites it as a clear, structured prompt for Claude: goal, context, requirements, constraints, and what a good result looks like. **Copy** puts it on your clipboard so you can paste it into your Claude chat.
+
+It needs an Anthropic API key, which is separate from your Claude Code login. Save it in either place:
+
+```bash
+echo "sk-ant-..." > ~/.claude/pet/api_key   # then: chmod 600 ~/.claude/pet/api_key
+# or set ANTHROPIC_API_KEY, if the app is launched with it
+```
+
+The prompt helper is the only feature that uses the network. When you press Improve, the text you typed goes to the Anthropic API and the rewrite comes back. Nothing is sent until you press Improve. The helper uses `claude-sonnet-5-6`; change `promptModel` in `ClaudePet.swift` to use another model. The pet asks for no other data and never sends session status anywhere.
 
 ## Install
 
@@ -63,7 +77,7 @@ Sessions you start after installing will show up in the bottom-right corner. mac
 - **`hook.py`** is a [Claude Code hook](https://docs.claude.com/en/docs/claude-code/hooks). On each event (prompt sent, tool used, subagent started or finished, finished, needs input), it writes that session's status to `~/.claude/pet/sessions/`.
 - **Permission requests and questions:** the hook waits for your answer from the pet. If you don't answer within 9 minutes, Claude Code shows its normal prompt instead. **The pet never approves anything on its own.**
 - **`ClaudePet.swift`** is a small native macOS app: a floating, always-on-top panel showing `pet.html`, which reads those status files.
-- **Everything stays on your Mac.** Nothing is sent anywhere.
+- **Session status stays on your Mac.** The only network call is the prompt helper, which sends the text you type there when you press Improve.
 
 `docs/demo.html` renders the widget with made-up sessions; it's how the screenshots above were made. After changing the code, run `./build.sh` again.
 

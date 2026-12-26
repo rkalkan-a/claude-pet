@@ -68,12 +68,38 @@
   .qbtns span:hover { color: var(--fg); border-color: var(--dim); }
   .qbtns .go { color: var(--bg); background: var(--perm); border-color: var(--perm); font-weight: 700; }
   .qbtns .go.off { opacity: .35; pointer-events: none; }
+
+  /* prompt helper page */
+  .pen { cursor: pointer; color: var(--dim); padding: 0 2px; font-size: 12px; user-select: none; }
+  .pen:hover { color: var(--fg); }
+  .hdr .pen { flex: none; margin: 0; }
+  #promptPage { padding: 8px 9px 9px; }
+  .pl { color: var(--dim); font-size: 10px; margin-bottom: 6px; }
+  .ptxt { display: block; width: 100%; height: 96px; resize: vertical; margin: 0; background: #0f0f0e; color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 6px 7px; outline: none; -webkit-user-select: text; }
+  .ptxt:focus { border-color: var(--perm); }
+  .pout { height: 150px; margin-top: 6px; }
+  .pbtns { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+  .pbtn { cursor: pointer; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--line); color: var(--dim); user-select: none; }
+  .pbtn:hover { color: var(--fg); border-color: var(--dim); }
+  .pbtn.go { color: var(--bg); background: var(--perm); border-color: var(--perm); font-weight: 700; }
+  .pbtn.off { opacity: .35; pointer-events: none; }
+  #pStatus { min-height: 14px; margin-top: 4px; }
+  #pStatus.err { color: var(--red); }
 </style>
 <div id="root">
-  <div id="bar" class="click"><span class="spin" style="color:var(--orange)">✻</span><span id="barText">claude</span><span id="dots"></span></div>
+  <div id="bar" class="click"><span class="spin" style="color:var(--orange)">✻</span><span id="barText">claude</span><span id="dots"></span><span class="pen" id="penBar" title="Prompt helper">✎</span></div>
   <div id="term" class="hidden">
-    <div class="hdr click" title="Click to minimize"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span id="hdrText">claude</span></div>
+    <div class="hdr click" title="Click to minimize"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span id="hdrText">claude</span><span class="pen" id="penHdr" title="Prompt helper">✎</span></div>
     <div id="body"></div>
+    <div id="promptPage" class="hidden">
+      <div class="pl">Describe what you want. Claude Pet rewrites it as a clear prompt you can paste into Claude.</div>
+      <textarea id="pIn" class="ptxt" placeholder="e.g. I want a page where I can upload receipts and see my monthly spending by category..."></textarea>
+      <div class="pbtns"><span class="pbtn" id="pClear">Clear</span><span class="pbtn go" id="pGo" title="Cmd+Return">Improve</span></div>
+      <div id="pStatus" class="hint"></div>
+      <textarea id="pOut" class="ptxt pout hidden" readonly></textarea>
+      <div class="pbtns hidden" id="pOutBtns"><span class="pbtn go" id="pCopy">Copy</span></div>
+    </div>
   </div>
 </div>
 <script>
@@ -82,6 +108,7 @@
   const rows = new Map();   // session id -> {el, mood, session, doneAt, ack, html}
   const DONE_SHOW_MS = 3 * 60 * 1000;  // a finished session stays open this long unless you look at it
   let openId = null, dismissed = new Set(), showAll = false, sel = 0;
+  let view = "sessions";   // "sessions" or "prompt" (the prompt helper page)
 
   const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const moodOf = (s) => (s.req ? "approval" : s.state === "approval" ? "working" : s.state);
@@ -206,7 +233,7 @@
     // a new approval request opens its prompt by itself, unless you've closed that one already
     if (!openId) {
       const r = [...rows.values()].find((r) => r.session.req && !dismissed.has(r.session.req.id));
-      if (r) { openId = r.session.id; sel = 0; }
+      if (r) { openId = r.session.id; sel = 0; view = "sessions"; }   // an agent waiting on you comes first
     }
     layout();
   };
@@ -233,9 +260,12 @@
     if (counts.done) parts.push(`<span style="color:var(--green)">${counts.done} done</span>`);
     setHTML($("barText"), rows.size ? parts.join(" · ") : `<span style="color:var(--dim)">claude · idle</span>`);
     setHTML($("dots"), dots);
-    setHTML($("hdrText"), `claude — ${rows.size} session${rows.size === 1 ? "" : "s"}`);
-    $("term").classList.toggle("hidden", !anyOpen);
-    $("bar").classList.toggle("hidden", anyOpen);
+    const inPrompt = view === "prompt";
+    setHTML($("hdrText"), inPrompt ? "prompt helper" : `claude — ${rows.size} session${rows.size === 1 ? "" : "s"}`);
+    $("term").classList.toggle("hidden", !anyOpen && !inPrompt);
+    $("bar").classList.toggle("hidden", anyOpen || inPrompt);
+    $("body").classList.toggle("hidden", inPrompt);
+    $("promptPage").classList.toggle("hidden", !inPrompt);
   }
   setInterval(layout, 1000);  // ticks timers and lets finished sessions fold away on their own
 
@@ -295,10 +325,48 @@
     if (!rows.size) return post({ type: "open", session: null });
     showAll = true; layout();
   });
-  document.querySelector(".hdr").addEventListener("click", () => { if (!dragged) collapse(true); });
+  document.querySelector(".hdr").addEventListener("click", () => {
+    if (dragged) return;
+    if (view === "prompt") closePrompt(); else collapse(true);   // in the prompt page, the title bar goes back
+  });
+
+  // ---------- prompt helper page ----------
+  // Type a rough idea; the native app sends it to the Anthropic API and calls promptResult() with the rewrite.
+  function openPrompt() { view = "prompt"; layout(); $("pIn").focus(); }
+  function closePrompt() { view = "sessions"; layout(); }
+  $("penBar").addEventListener("click", (e) => { e.stopPropagation(); openPrompt(); });   // don't also open the sessions list
+  $("penHdr").addEventListener("click", (e) => { e.stopPropagation(); openPrompt(); });
+  function improve() {
+    const text = $("pIn").value.trim();
+    if (!text || $("pGo").classList.contains("off")) return;
+    $("pGo").classList.add("off");
+    $("pOut").classList.add("hidden"); $("pOutBtns").classList.add("hidden");
+    $("pStatus").classList.remove("err");
+    $("pStatus").innerHTML = `<span class="spin" style="color:var(--orange)">${SPIN[spinI]}</span> rewriting…`;
+    post({ type: "improve", text });
+  }
+  window.promptResult = function (r) {
+    $("pGo").classList.remove("off");
+    $("pStatus").textContent = r.ok ? "" : r.text;
+    $("pStatus").classList.toggle("err", !r.ok);
+    if (!r.ok) return;
+    $("pOut").value = r.text; $("pOut").scrollTop = 0;
+    $("pOut").classList.remove("hidden"); $("pOutBtns").classList.remove("hidden");
+  };
+  $("pGo").addEventListener("click", improve);
+  $("pIn").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); improve(); } });
+  $("pClear").addEventListener("click", () => {
+    $("pIn").value = ""; $("pOut").value = ""; $("pStatus").textContent = "";
+    $("pOut").classList.add("hidden"); $("pOutBtns").classList.add("hidden"); $("pIn").focus();
+  });
+  $("pCopy").addEventListener("click", () => {
+    post({ type: "copy", text: $("pOut").value });
+    $("pCopy").textContent = "Copied ✓"; setTimeout(() => ($("pCopy").textContent = "Copy"), 1500);
+  });
 
   // keys work once you've clicked the pet (it never grabs the keyboard on its own)
   addEventListener("keydown", (e) => {
+    if (view === "prompt") return;   // typing in the prompt page must never answer an approval
     const r = openId && rows.get(openId);
     if (!r?.session.req) return;
     if (r.session.req.questions) {   // question card: Return submits, Esc skips; typing goes to the text boxes
@@ -328,7 +396,7 @@
 
   // drag the whole pet around (the web view owns the mouse, so the window can't be dragged by its background)
   let down = null, dragged = false;
-  addEventListener("mousedown", (e) => { if (e.button === 0 && !e.target.closest(".opt,.pc,.qo,.qin,.qbtns")) { down = { x: e.screenX, y: e.screenY }; dragged = false; } });
+  addEventListener("mousedown", (e) => { if (e.button === 0 && !e.target.closest(".opt,.pc,.qo,.qin,.qbtns,.ptxt,.pbtn")) { down = { x: e.screenX, y: e.screenY }; dragged = false; } });
   addEventListener("mousemove", (e) => {
     if (!down || !(e.buttons & 1)) return;
     const dx = e.screenX - down.x, dy = e.screenY - down.y;

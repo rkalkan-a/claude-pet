@@ -7,6 +7,17 @@ import WebKit
 
 let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/pet")
 
+// Prompt helper: rewrites a rough idea into a clear prompt for Claude.
+let promptModel = "claude-sonnet-5-6"
+let promptSystem = """
+You rewrite a user's rough idea into a clear, well-structured prompt for Claude, an AI assistant used for coding and other work.
+Keep every requirement and the user's intent. Do not invent facts, names, or requirements the user did not mention.
+Make the prompt specific and easy to act on: state the goal first, then relevant context, concrete requirements, constraints, and what a good result looks like.
+Use short headings or bullets only where they help. Write in clear, direct English.
+If something important is ambiguous, add a short "Open questions" section instead of guessing.
+Output only the rewritten prompt, ready to paste, with no preamble or commentary.
+"""
+
 struct Agent: Codable { let desc: String }
 struct Session: Codable {
     let id, project, state, text: String; let ts: Double; let local: String?; let started, finished: Double?; let agents: [Agent]?
@@ -127,6 +138,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             if b == "ask" { openSession(msg["session"] as? String) }
         case "open":
             openSession(msg["session"] as? String)
+        case "improve":
+            guard let text = msg["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            improvePrompt(text) { [weak self] ok, out in
+                self?.callPage("promptResult", ["ok": ok, "text": out])
+            }
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(msg["text"] as? String ?? "", forType: .string)
         case "menu":
             let menu = NSMenu()
             menu.addItem(withTitle: "Show / hide all sessions", action: #selector(toggleAll), keyEquivalent: "").target = self
@@ -170,7 +190,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 
-    // show banners even though we're "running", and clicking one opens that session
+    /// The only network call Claude Pet makes: sends the text you typed in the prompt helper to the
+/// Anthropic API when you press Improve. The key comes from ANTHROPIC_API_KEY or ~/.claude/pet/api_key.
+func improvePrompt(_ text: String, done: @escaping (Bool, String) -> Void) {
+    let fileKey = (try? String(contentsOf: root.appendingPathComponent("api_key"), encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let key = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? fileKey, !key.isEmpty else {
+        return done(false, "No API key found. Save your Anthropic API key in ~/.claude/pet/api_key, then try again.")
+    }
+    var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+    req.timeoutInterval = 60
+    req.httpMethod = "POST"
+    req.setValue(key, forHTTPHeaderField: "x-api-key")
+    req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+    req.setValue("application/json", forHTTPHeaderField: "content-type")
+    let body: [String: Any] = ["model": promptModel, "max_tokens": 2000, "system": promptSystem,
+                               "messages": [["role": "user", "content": text]]]
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    URLSession.shared.dataTask(with: req) { data, _, error in
+        var ok = false
+        var out = "Couldn't reach the API: \(error?.localizedDescription ?? "no response")"
+        if let data, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let blocks = obj["content"] as? [[String: Any]], let t = blocks.compactMap({ $0["text"] as? String }).first {
+                ok = true
+                out = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let e = obj["error"] as? [String: Any], let m = e["message"] as? String {
+                out = "API error: \(m)"
+            }
+        }
+        DispatchQueue.main.async { done(ok, out) }
+    }.resume()
+}
+
+// show banners even though we're "running", and clicking one opens that session
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .list])
@@ -193,6 +245,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         } else {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Claude.app"))
         }
+    }
+
+    /// Calls a function in pet.html with one JSON object argument.
+    func callPage(_ fn: String, _ arg: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: arg),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("\(fn)(\(json))")
     }
 
     /// Size the panel to the content, pinned at its bottom-right corner and kept fully on screen.
